@@ -27,6 +27,7 @@ RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", ROOT_DIR))
 QUESTION_FILE = ROOT_DIR / "questions.txt"
 MODE_SEARCH = "搜索"
 MODE_FEED = "信息流"
+MODE_SEQUENCE = "先搜索后信息流"
 PROFILE_APP_NAME = "ms_reward_android_gui"
 
 
@@ -185,10 +186,12 @@ class ScoreGui(tk.Tk):
         self.wait_var = tk.StringVar(value="1")
         self.x_var = tk.StringVar()
         self.y_var = tk.StringVar()
-        self.loop_var = tk.IntVar(value=1)
+        self.loop_var = tk.IntVar(value=20)
         self.jitter_var = tk.IntVar(value=0)
-        self.search_wait_var = tk.DoubleVar(value=8)
-        self.feed_wait_var = tk.DoubleVar(value=10)
+        self.search_wait_var = tk.DoubleVar(value=5)
+        self.feed_wait_var = tk.DoubleVar(value=5)
+        self.sequence_search_loops_var = tk.IntVar(value=20)
+        self.sequence_feed_loops_var = tk.IntVar(value=20)
         self.status_var = tk.StringVar(value="就绪")
 
         self._configure_style()
@@ -271,7 +274,12 @@ class ScoreGui(tk.Tk):
         task_box.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         task_box.columnconfigure(1, weight=1)
         ttk.Label(task_box, text="任务模式").grid(row=0, column=0, padx=8, pady=8, sticky="w")
-        self.mode_combo = ttk.Combobox(task_box, textvariable=self.mode_var, values=(MODE_SEARCH, MODE_FEED), state="readonly")
+        self.mode_combo = ttk.Combobox(
+            task_box,
+            textvariable=self.mode_var,
+            values=(MODE_SEARCH, MODE_FEED, MODE_SEQUENCE),
+            state="readonly",
+        )
         self.mode_combo.grid(row=0, column=1, padx=8, pady=8, sticky="ew")
         self.action_tree = ttk.Treeview(task_box, columns=("index", "name", "x", "y", "wait"), show="headings", height=5, selectmode="browse")
         for column, heading, width in (
@@ -311,17 +319,24 @@ class ScoreGui(tk.Tk):
         tk.Spinbox(runner_box, from_=0, to=120, increment=1, textvariable=self.search_wait_var, width=8).grid(row=2, column=1, sticky="w", padx=8, pady=5)
         ttk.Label(runner_box, text="信息流浏览等待秒").grid(row=3, column=0, sticky="w", padx=8, pady=5)
         tk.Spinbox(runner_box, from_=0, to=300, increment=1, textvariable=self.feed_wait_var, width=8).grid(row=3, column=1, sticky="w", padx=8, pady=5)
+        ttk.Label(runner_box, text="顺序模式搜索次数").grid(row=4, column=0, sticky="w", padx=8, pady=5)
+        tk.Spinbox(runner_box, from_=0, to=999999, textvariable=self.sequence_search_loops_var, width=8).grid(row=4, column=1, sticky="w", padx=8, pady=5)
+        ttk.Label(runner_box, text="顺序模式信息流次数").grid(row=5, column=0, sticky="w", padx=8, pady=5)
+        tk.Spinbox(runner_box, from_=0, to=999999, textvariable=self.sequence_feed_loops_var, width=8).grid(row=5, column=1, sticky="w", padx=8, pady=5)
         buttons = ttk.Frame(runner_box)
-        buttons.grid(row=4, column=0, columnspan=2, sticky="ew", padx=8, pady=(5, 8))
+        buttons.grid(row=6, column=0, columnspan=2, sticky="ew", padx=8, pady=(5, 8))
         buttons.columnconfigure(0, weight=1)
         buttons.columnconfigure(1, weight=1)
         buttons.columnconfigure(2, weight=1)
+        buttons.columnconfigure(3, weight=1)
         self.start_search_button = ttk.Button(buttons, text="开始搜索", command=lambda: self.start_task(MODE_SEARCH))
         self.start_search_button.grid(row=0, column=0, sticky="ew", padx=(0, 3))
         self.start_feed_button = ttk.Button(buttons, text="开始信息流", command=lambda: self.start_task(MODE_FEED))
         self.start_feed_button.grid(row=0, column=1, sticky="ew", padx=3)
+        self.start_sequence_button = ttk.Button(buttons, text="开始顺序执行", command=lambda: self.start_task(MODE_SEQUENCE))
+        self.start_sequence_button.grid(row=0, column=2, sticky="ew", padx=3)
         self.stop_button = ttk.Button(buttons, text="停止", command=self.stop_task, state="disabled")
-        self.stop_button.grid(row=0, column=2, sticky="ew", padx=(3, 0))
+        self.stop_button.grid(row=0, column=3, sticky="ew", padx=(3, 0))
 
         profiles = ttk.Frame(controls)
         profiles.grid(row=3, column=0, sticky="ew", pady=(6, 0))
@@ -652,6 +667,8 @@ class ScoreGui(tk.Tk):
             "jitter": self.jitter_var.get(),
             "search_wait": self.search_wait_var.get(),
             "feed_wait": self.feed_wait_var.get(),
+            "sequence_search_loops": self.sequence_search_loops_var.get(),
+            "sequence_feed_loops": self.sequence_feed_loops_var.get(),
         }
         try:
             Path(path).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -673,10 +690,12 @@ class ScoreGui(tk.Tk):
                 if not isinstance(items, list):
                     raise ValueError(f"配置文件缺少{mode}坐标。")
                 self.action_sets[mode] = [self._normalize_action(item) for item in items]
-            self.loop_var.set(int(payload.get("loops", 1)))
+            self.loop_var.set(int(payload.get("loops", 20)))
             self.jitter_var.set(int(payload.get("jitter", 0)))
-            self.search_wait_var.set(float(payload.get("search_wait", 8)))
-            self.feed_wait_var.set(float(payload.get("feed_wait", 10)))
+            self.search_wait_var.set(float(payload.get("search_wait", 5)))
+            self.feed_wait_var.set(float(payload.get("feed_wait", 5)))
+            self.sequence_search_loops_var.set(int(payload.get("sequence_search_loops", payload.get("loops", 20))))
+            self.sequence_feed_loops_var.set(int(payload.get("sequence_feed_loops", payload.get("loops", 20))))
             self._refresh_action_list(0)
             self._save_device_profile()
             self._append_log(f"配置已载入：{path}")
@@ -697,7 +716,13 @@ class ScoreGui(tk.Tk):
         }
 
     def _valid_coordinates(self, mode: str) -> bool:
-        missing = [item["name"] for item in self.action_sets[mode] if item.get("x") is None or item.get("y") is None]
+        modes = (MODE_SEARCH, MODE_FEED) if mode == MODE_SEQUENCE else (mode,)
+        missing = [
+            f"{phase}：{item['name']}"
+            for phase in modes
+            for item in self.action_sets[phase]
+            if item.get("x") is None or item.get("y") is None
+        ]
         if missing:
             self._show_error(f"请先设置坐标：{'、'.join(missing)}")
             return False
@@ -717,20 +742,36 @@ class ScoreGui(tk.Tk):
             jitter = max(0, int(self.jitter_var.get()))
             search_wait = max(0.0, float(self.search_wait_var.get()))
             feed_wait = max(0.0, float(self.feed_wait_var.get()))
+            sequence_search_loops = max(0, int(self.sequence_search_loops_var.get()))
+            sequence_feed_loops = max(0, int(self.sequence_feed_loops_var.get()))
         except (TypeError, ValueError):
             self._show_error("运行参数必须是有效数字。")
             return
 
         if self.mode_var.get() != mode:
             self.mode_var.set(mode)
-        actions = [dict(action) for action in self.action_sets[mode]]
+        actions = {
+            phase: [dict(action) for action in self.action_sets[phase]]
+            for phase in (MODE_SEARCH, MODE_FEED)
+        }
         self.stop_event.clear()
         self.start_search_button.configure(state="disabled")
         self.start_feed_button.configure(state="disabled")
+        self.start_sequence_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
+        if mode == MODE_SEQUENCE:
+            search_label = "持续" if sequence_search_loops == 0 else str(sequence_search_loops)
+            feed_label = "持续" if sequence_feed_loops == 0 else str(sequence_feed_loops)
+            start_message = f"开始顺序执行：先搜索 {search_label} 次，再信息流 {feed_label} 次。"
+        else:
+            start_message = f"开始{mode}：循环 {'持续' if loops == 0 else loops} 次。"
         self.status_var.set(f"正在执行{mode}...")
-        self._append_log(f"开始{mode}：设备 {serial}，循环 {'持续' if loops == 0 else loops} 次。")
-        self.worker = threading.Thread(target=self._run_worker, args=(mode, serial, actions, loops, jitter, search_wait, feed_wait), daemon=True)
+        self._append_log(f"{start_message}设备 {serial}。")
+        self.worker = threading.Thread(
+            target=self._run_worker,
+            args=(mode, serial, actions, loops, sequence_search_loops, sequence_feed_loops, jitter, search_wait, feed_wait),
+            daemon=True,
+        )
         self.worker.start()
 
     def stop_task(self) -> None:
@@ -766,56 +807,82 @@ class ScoreGui(tk.Tk):
         self.adb.tap(serial, x, y)
         self.ui_queue.put(("log", f"点击{action['name']}：({x}, {y})"))
 
-    def _run_worker(self, mode: str, serial: str, actions: list[dict[str, Any]], loops: int, jitter: int, search_wait: float, feed_wait: float) -> None:
+    def _run_worker(
+        self,
+        mode: str,
+        serial: str,
+        actions: dict[str, list[dict[str, Any]]],
+        loops: int,
+        sequence_search_loops: int,
+        sequence_feed_loops: int,
+        jitter: int,
+        search_wait: float,
+        feed_wait: float,
+    ) -> None:
         try:
             if self.adb.state(serial) != "device":
                 raise AdbError(f"设备不在线：{serial}")
             self.adb.check_input_permission(serial)
-            action_map = {action["key"]: action for action in actions}
             width, height = self.adb.screen_size(serial, (self.image.width, self.image.height) if self.image else (1080, 2400))
-            loop = 0
-            while not self.stop_event.is_set() and (loops == 0 or loop < loops):
-                loop += 1
-                self.ui_queue.put(("log", f"第 {loop}{'' if loops == 0 else f'/{loops}'} 轮"))
-                if mode == MODE_SEARCH:
-                    question = self._take_question()
-                    if question is None:
-                        self.ui_queue.put(("finished", "题库已用完，搜索停止。"))
-                        return
-                    self._tap_action(serial, action_map["search_box"], jitter)
-                    if self._sleep(self.stop_event, float(action_map["search_box"].get("wait", 0))):
-                        break
-                    self.adb.input_text(serial, question)
-                    self.ui_queue.put(("log", f"输入问题：{question}"))
-                    if self._sleep(self.stop_event, search_wait):
-                        break
-                    self._tap_action(serial, action_map["search_button"], jitter)
-                    if self._sleep(self.stop_event, float(action_map["search_button"].get("wait", 0))):
-                        break
-                    for _ in range(3):
-                        if self.stop_event.is_set():
+            phases = (
+                ((MODE_SEARCH, sequence_search_loops), (MODE_FEED, sequence_feed_loops))
+                if mode == MODE_SEQUENCE
+                else ((mode, loops),)
+            )
+            for phase_mode, phase_loops in phases:
+                action_map = {action["key"]: action for action in actions[phase_mode]}
+                phase_loop = 0
+                self.ui_queue.put(("log", f"进入{phase_mode}阶段。"))
+                while not self.stop_event.is_set() and (phase_loops == 0 or phase_loop < phase_loops):
+                    phase_loop += 1
+                    loop_label = "持续" if phase_loops == 0 else f"{phase_loop}/{phase_loops}"
+                    self.ui_queue.put(("log", f"{phase_mode}第 {loop_label} 轮"))
+                    if phase_mode == MODE_SEARCH:
+                        question = self._take_question()
+                        if question is None:
+                            if mode == MODE_SEQUENCE:
+                                self.ui_queue.put(("log", "题库已用完，提前结束搜索阶段，开始信息流阶段。"))
+                                break
+                            self.ui_queue.put(("finished", "题库已用完，搜索停止。"))
+                            return
+                        self._tap_action(serial, action_map["search_box"], jitter)
+                        if self._sleep(self.stop_event, float(action_map["search_box"].get("wait", 0))):
+                            break
+                        self.adb.input_text(serial, question)
+                        self.ui_queue.put(("log", f"输入问题：{question}"))
+                        if self._sleep(self.stop_event, search_wait):
+                            break
+                        self._tap_action(serial, action_map["search_button"], jitter)
+                        if self._sleep(self.stop_event, float(action_map["search_button"].get("wait", 0))):
+                            break
+                        for _ in range(3):
+                            if self.stop_event.is_set():
+                                break
+                            self._tap_action(serial, action_map["back_home"], jitter)
+                            if self._sleep(self.stop_event, float(action_map["back_home"].get("wait", 1))):
+                                break
+                    else:
+                        self.adb.swipe_up(serial, width, height)
+                        self.ui_queue.put(("log", "上滑信息流"))
+                        if self._sleep(self.stop_event, 2):
+                            break
+                        self._tap_action(serial, action_map["content"], jitter)
+                        if self._sleep(self.stop_event, feed_wait):
                             break
                         self._tap_action(serial, action_map["back_home"], jitter)
-                        if self._sleep(self.stop_event, float(action_map["back_home"].get("wait", 1))):
+                        if self._sleep(self.stop_event, float(action_map["back_home"].get("wait", 2))):
                             break
-                else:
-                    self.adb.swipe_up(serial, width, height)
-                    self.ui_queue.put(("log", "上滑信息流"))
-                    if self._sleep(self.stop_event, 2):
-                        break
-                    self._tap_action(serial, action_map["content"], jitter)
-                    if self._sleep(self.stop_event, feed_wait):
-                        break
-                    self._tap_action(serial, action_map["back_home"], jitter)
-                    if self._sleep(self.stop_event, float(action_map["back_home"].get("wait", 2))):
-                        break
-            self.ui_queue.put(("finished", "任务已停止。" if self.stop_event.is_set() else "任务已完成。"))
+            if mode == MODE_SEQUENCE and not self.stop_event.is_set():
+                self.ui_queue.put(("finished", "顺序任务已完成。"))
+            else:
+                self.ui_queue.put(("finished", "任务已停止。" if self.stop_event.is_set() else "任务已完成。"))
         except Exception as exc:
             self.ui_queue.put(("finished", f"任务失败：{exc}"))
 
     def _finish_task(self, message: str) -> None:
         self.start_search_button.configure(state="normal")
         self.start_feed_button.configure(state="normal")
+        self.start_sequence_button.configure(state="normal")
         self.stop_button.configure(state="disabled")
         self.status_var.set(message)
         self._append_log(message)
