@@ -181,6 +181,7 @@ class ScoreGui(tk.Tk):
         self.device_var = tk.StringVar()
         self.wireless_var = tk.StringVar()
         self.mode_var = tk.StringVar(value=MODE_SEARCH)
+        self.coordinate_mode_var = tk.StringVar(value=MODE_SEARCH)
         self.name_var = tk.StringVar()
         self.type_var = tk.StringVar()
         self.wait_var = tk.StringVar(value="1")
@@ -197,6 +198,7 @@ class ScoreGui(tk.Tk):
         self._configure_style()
         self._build_ui()
         self.mode_var.trace_add("write", self._mode_changed)
+        self.coordinate_mode_var.trace_add("write", self._coordinate_mode_changed)
         self.device_var.trace_add("write", self._device_changed)
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.after(100, self._drain_queue)
@@ -281,16 +283,24 @@ class ScoreGui(tk.Tk):
             state="readonly",
         )
         self.mode_combo.grid(row=0, column=1, padx=8, pady=8, sticky="ew")
+        ttk.Label(task_box, text="坐标组").grid(row=1, column=0, padx=8, pady=(0, 8), sticky="w")
+        self.coordinate_mode_combo = ttk.Combobox(
+            task_box,
+            textvariable=self.coordinate_mode_var,
+            values=(MODE_SEARCH, MODE_FEED),
+            state="readonly",
+        )
+        self.coordinate_mode_combo.grid(row=1, column=1, padx=8, pady=(0, 8), sticky="ew")
         self.action_tree = ttk.Treeview(task_box, columns=("index", "name", "x", "y", "wait"), show="headings", height=5, selectmode="browse")
         for column, heading, width in (
             ("index", "序号", 42), ("name", "坐标项", 125), ("x", "X", 60), ("y", "Y", 60), ("wait", "等待秒", 70)
         ):
             self.action_tree.heading(column, text=heading)
             self.action_tree.column(column, width=width, anchor="center")
-        self.action_tree.grid(row=1, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
+        self.action_tree.grid(row=2, column=0, columnspan=2, sticky="ew", padx=8, pady=(0, 8))
         self.action_tree.bind("<<TreeviewSelect>>", self._on_action_select)
         ttk.Label(task_box, text="点击截图只会设置当前选中的点击坐标项。上滑操作由程序自动完成。", wraplength=330).grid(
-            row=2, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 8)
+            row=3, column=0, columnspan=2, sticky="w", padx=8, pady=(0, 8)
         )
 
         params_box = ttk.LabelFrame(controls, text="当前坐标")
@@ -441,12 +451,20 @@ class ScoreGui(tk.Tk):
 
     def _mode_changed(self, *_args: Any) -> None:
         mode = self.mode_var.get()
+        if mode == MODE_SEQUENCE:
+            self._append_log("已选择先搜索后信息流，坐标组按右侧设置执行。")
+            return
+        if mode in self.action_sets and self.coordinate_mode_var.get() != mode:
+            self.coordinate_mode_var.set(mode)
+
+    def _coordinate_mode_changed(self, *_args: Any) -> None:
+        mode = self.coordinate_mode_var.get()
         if mode not in self.action_sets or mode == self.active_mode:
             return
         self.active_mode = mode
         self._refresh_action_list(0)
         self._save_device_profile()
-        self._append_log(f"已切换到{mode}模式。")
+        self._append_log(f"已切换到{mode}坐标组。")
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
