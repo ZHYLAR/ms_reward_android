@@ -803,14 +803,21 @@ class ScoreGui(tk.Tk):
             questions = [line.strip() for line in QUESTION_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
         except OSError as exc:
             raise AdbError(f"读取题库失败：{exc}") from exc
-        if not questions:
-            return None
-        question = questions.pop(0)
+        while questions:
+            question = questions.pop(0)
+            if all(ord(char) < 128 for char in question):
+                try:
+                    QUESTION_FILE.write_text("\n".join(questions) + ("\n" if questions else ""), encoding="utf-8")
+                except OSError as exc:
+                    raise AdbError(f"保存题库失败：{exc}") from exc
+                return question
+            self.ui_queue.put(("log", f"跳过含非英文字符的题目：{question}"))
+
         try:
-            QUESTION_FILE.write_text("\n".join(questions) + ("\n" if questions else ""), encoding="utf-8")
+            QUESTION_FILE.write_text("", encoding="utf-8")
         except OSError as exc:
             raise AdbError(f"保存题库失败：{exc}") from exc
-        return question
+        return None
 
     @staticmethod
     def _sleep(stop_event: threading.Event, seconds: float) -> bool:
